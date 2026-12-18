@@ -114,12 +114,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           BRANCH="chore/bump-version-${NEXT}"
-          git checkout -b "$BRANCH"
-          git add package.json package-lock.json
-          git commit -m "chore: bump version to ${NEXT}"
-          git push origin "$BRANCH"
+          MSG="chore: bump version to ${NEXT}"
+          # Create the commit through the GraphQL API so GitHub signs it
+          # (a plain `git commit` by the bot is unsigned and fails the
+          # signed-commits branch rule).
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/heads/${BRANCH}" -f sha="${GITHUB_SHA}" --silent
+          gh api graphql \
+            -f query='mutation($input: CreateCommitOnBranchInput!) {
+              createCommitOnBranch(input: $input) { commit { oid } }
+            }' \
+            -f 'input[branch][repositoryNameWithOwner]'="${GITHUB_REPOSITORY}" \
+            -f 'input[branch][branchName]'="${BRANCH}" \
+            -f 'input[message][headline]'="${MSG}" \
+            -f 'input[expectedHeadOid]'="${GITHUB_SHA}" \
+            -f 'input[fileChanges][additions][0][path]'="package.json" \
+            -f 'input[fileChanges][additions][0][contents]'="$(base64 -w0 package.json)" \
+            -f 'input[fileChanges][additions][1][path]'="package-lock.json" \
+            -f 'input[fileChanges][additions][1][contents]'="$(base64 -w0 package-lock.json)" \
+            --silent
           gh pr create \
-            --title "chore: bump version to ${NEXT}" \
+            --title "$MSG" \
             --body "Automated version bump after release. Merges automatically." \
             --base main \
             --head "$BRANCH"
